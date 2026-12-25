@@ -242,11 +242,12 @@ const dispT=t=>String(t||'').replace(/(说明及工程量计算规则|说明及�
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const escapeRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const SYN={'砼':['砼','混凝土'],'超高':['超高','超高增加费','建筑物超高增加费'],'超高施工增加':['超高施工增加','超高增加费','建筑物超高增加费'],'冬雨季':['冬雨季','雨季施工']};
-const selYears=new Set(YEARS);
+const selYears=new Set(['2024']);
 let cur=null,fs=16,hits=[],shown=0,curTerms=[],navPrev=null,navNext=null,zoomList=[],zoomIdx=0;
 const CHUNK=60;
 const LS_KEY='hubei-quota-v2-state';
 let favs=[],recent=[],scrollPos={};
+let chipCounts=null,scopeData=new Map(),lastCurId=null;
 function saveState(){try{localStorage.setItem(LS_KEY,JSON.stringify({years:[...selYears],prof:$('prof').value,ct:$('ct').value,page:cur,fs:fs,favs:favs,recent:recent,scrollPos:scrollPos,noside:document.body.classList.contains('noside')}));}catch(e){}}
 function loadState(){try{return JSON.parse(localStorage.getItem(LS_KEY)||'null');}catch(e){return null;}}
 
@@ -265,7 +266,7 @@ function normQ(s){
 PAGES.forEach(p=>{p.xl=p.x.toLowerCase();p._all=p.tn+' '+p.xl;});
 
 function init(){
-  $('subTitle').textContent='章节说明 · 计算规则｜离线版｜'+META.version+'｜'+META.total+' 页｜v2正本+记忆';
+  $('subTitle').textContent='章节说明 · 计算规则｜'+META.version+'｜'+META.total+' 页｜性能版 2026-12-25';
   YEARS.forEach(y=>{
     [['yearsTop'],['yearsSide']].forEach(([id])=>{
       const b=document.createElement('button');b.textContent=y;b.dataset.y=y;
@@ -287,7 +288,10 @@ function init(){
     if(saved.prof&&[...$('prof').options].some(o=>o.value===saved.prof))$('prof').value=saved.prof;
     if(saved.ct&&[...$('ct').options].some(o=>o.value===saved.ct))$('ct').value=saved.ct;
   }
-  $('q').addEventListener('input',()=>{$('qClear').style.display=$('q').value?'':'none';debounce(run,160)();});
+  const debouncedRun=debounce(run,160);
+  $('q').addEventListener('input',()=>{$('qClear').style.display=$('q').value?'':'none';debouncedRun();});
+  $('tree').addEventListener('click',e=>{const sm=e.target.closest('.scope>summary');if(sm)renderScope(sm.parentElement);});
+  $('tree').addEventListener('toggle',e=>{const det=e.target;if(det.classList&&det.classList.contains('scope')&&det.open)renderScope(det);},true);
   $('qClear').onclick=()=>{$('q').value='';$('qClear').style.display='none';run();showTab('tree');$('q').focus();};
   $('prof').addEventListener('change',()=>{buildTree();run();saveState();});
   $('ct').addEventListener('change',()=>{buildTree();run();saveState();});
@@ -315,10 +319,8 @@ function renderWelcome(){
     const s=st[y];
     cards+=`<div class="dcard" onclick="pickYear('${y}')"><b>${y}</b>${s.total} 页<span class="small"> · 正文 ${s.body} / 勘误 ${s.errata} / 文件 ${s.doc}</span><div class="small">点击只看这一年</div></div>`;
   });
-  const chips=['模板','脚手架','超高','垂直运输','冬雨季施工','混凝土'].map(k=>{
-    const q=normQ(k),n=PAGES.filter(p=>p._all.indexOf(q)>=0||p.tn.indexOf(q)>=0).length;
-    return `<button onclick="quick('${k}')">搜：${k}（${n}）</button>`;
-  }).join('');
+  if(!chipCounts){chipCounts={};['模板','脚手架','超高','垂直运输','冬雨季施工','混凝土'].forEach(k=>{const q=normQ(k);chipCounts[k]=PAGES.filter(p=>p._all.indexOf(q)>=0||p.tn.indexOf(q)>=0).length;});}
+  const chips=['模板','脚手架','超高','垂直运输','冬雨季施工','混凝土'].map(k=>`<button onclick="quick('${k}')">搜：${k}（${chipCounts[k]}）</button>`).join('');
   const srcs=META.sources.map(s=>`<li><code>${esc(s.name)}</code>（入库 ${s.pages} 页）</li>`).join('');
   $('welcome').innerHTML=`<div class="readerBox">
     <h2>湖北历年定额 · 章节说明与计算规则</h2>
@@ -375,11 +377,12 @@ function buildTree(){
       return YEARS.indexOf(bp[0])-YEARS.indexOf(ap[0])||(order[ap[1]]||0)-(order[bp[1]]||0);
     });
     const curKey=cur!==null&&PAGES[cur]?PAGES[cur].y+'|'+PAGES[cur].pr:null;
+    scopeData=gm;
     let h='';
     for(const k of keys){
       const parts=k.split('|'),y=parts[0],pr=parts[1],arr=gm.get(k);
-      const open=curKey===k?' open':'';
-      h+=`<details class="scope" data-key="${k}"${open}><summary><span>${esc(y)} · ${esc(pr)}</span><span class="cnt">${arr.length}</span></summary><div class="scopeBody">${renderFlat(arr)}</div></details>`;
+      const isCur=curKey===k;
+      h+=`<details class="scope" data-key="${k}"${isCur?' open':''}><summary><span>${esc(y)} · ${esc(pr)}</span><span class="cnt">${arr.length}</span></summary><div class="scopeBody"${isCur?' data-done="1"':''}>${isCur?renderFlat(arr):''}</div></details>`;
     }
     $('tree').innerHTML=h;
     const hint=ys.length>1||!prof?'点上方年份芯片单选 + 专业下拉，可直接平铺章节目录':'选单一年份可平铺章节目录';
@@ -410,9 +413,20 @@ function renderFlat(ps){
   }
   return h;
 }
+function renderScope(det){
+  if(!det)return;
+  const body=det.querySelector('.scopeBody');
+  if(!body||body.dataset.done)return;
+  body.innerHTML=renderFlat(scopeData.get(det.dataset.key)||[]);
+  body.dataset.done='1';
+}
 function revealCurrent(){
   if(typeof document.querySelector!=='function')return;
-  const el=document.querySelector('#tree .leaf.cur');
+  let el=document.querySelector('#tree .leaf.cur');
+  if(!el&&cur!==null&&PAGES[cur]){
+    const det=document.querySelector(`#tree details.scope[data-key="${PAGES[cur].y}|${PAGES[cur].pr}"]`);
+    if(det){renderScope(det);det.open=true;el=det.querySelector('.leaf.cur');}
+  }
   if(!el)return;
   let d=el.closest('details');
   while(d){d.open=true;d=d.parentElement?d.parentElement.closest('details'):null;}
@@ -439,7 +453,7 @@ function run(){
         if(p.tn.indexOf(a)>=0){found=true;best=Math.max(best,28);}
         if(!onlyTitle&&p.xl.indexOf(a)>=0){
           found=true;let cnt=0,from=0;
-          while(cnt<20){const k=p.xl.indexOf(a,from);if(k<0)break;cnt++;from=k+a.length;}
+          while(cnt<12){const k=p.xl.indexOf(a,from);if(k<0)break;cnt++;from=k+a.length;}
           best=Math.max(best,Math.min(cnt,12));
         }
       }
@@ -504,6 +518,7 @@ function updateMore(){
   }
 }
 
+function lazyImgs(root){root.querySelectorAll('img').forEach(im=>{im.setAttribute('loading','lazy');im.setAttribute('decoding','async');});}
 function openPage(id,fromHash){
   const p=PAGES[id];if(!p)return;
   cur=id;
@@ -530,6 +545,7 @@ function openPage(id,fromHash){
   if(p.miss&&p.miss.length){head+=`<div class="note">本页有 ${p.miss.length} 处图片在原 CHM 中未附带，已用占位标注。</div>`;}
   $('readerHead').innerHTML=head;
   $('readerBody').innerHTML=p.h;
+  lazyImgs($('readerBody'));
   $('readerBody').querySelectorAll('table').forEach(t=>{if(!t.textContent.trim()&&!t.querySelector('img'))t.remove();});
   $('readerBody').querySelectorAll('table').forEach(t=>{
     const cells=t.querySelectorAll(':scope > tbody > tr > td, :scope > tr > td');
@@ -541,7 +557,9 @@ function openPage(id,fromHash){
   highlightReader();
   setupHits();
   updateNav();
-  document.querySelectorAll('.leaf,.res').forEach(el=>el.classList.toggle('cur',+el.dataset.id===id));
+  if(lastCurId!==null&&lastCurId!==id)document.querySelectorAll(`.leaf[data-id="${lastCurId}"],.res[data-id="${lastCurId}"]`).forEach(el=>el.classList.remove('cur'));
+  document.querySelectorAll(`.leaf[data-id="${id}"],.res[data-id="${id}"]`).forEach(el=>el.classList.add('cur'));
+  lastCurId=id;
   revealCurrent();
   $('side').classList.remove('open');
   const fb=$('btnFav');if(fb)fb.textContent=favs.includes(id)?'★ 已收藏':'☆ 收藏';
@@ -640,6 +658,7 @@ function openCompare(id){
   const p=PAGES[id];if(!p)return;
   const cp=[p.y+'年',p.pr];if(p.b&&p.b.indexOf(p.pr)<0)cp.push(p.b);if(p.v)cp.push(p.v);if(p.s)cp.push(dispT(p.s));
   $('cmpPane').innerHTML='<div class="crumbs">'+cp.map(esc).join(' / ')+'</div><h2 style="margin:2px 0 10px;font-size:22px">'+esc(dispT(p.t))+'</h2>'+p.h;
+  lazyImgs($('cmpPane'));
   $('cmpPane').querySelectorAll('table').forEach(t=>{if(!t.textContent.trim()&&!t.querySelector('img'))t.remove();});
   $('compare').classList.add('on');document.body.classList.add('cmp');
   $('btnCmpClose').style.display='';
@@ -648,10 +667,11 @@ function openCompare(id){
 function closeCompare(){$('compare').classList.remove('on');document.body.classList.remove('cmp');$('btnCmpClose').style.display='none';}
 function toggleFav(){if(cur===null)return;favs=favs.includes(cur)?favs.filter(x=>x!==cur):[cur,...favs];$('btnFav').textContent=favs.includes(cur)?'★ 已收藏':'☆ 收藏';saveState();}
 let scrollTick=false;
+const progressBar=document.querySelector('#progress i');
 window.addEventListener('scroll',()=>{
   const h=document.documentElement,max=h.scrollHeight-h.clientHeight;
-  document.querySelector('#progress i').style.width=(max>0?Math.min(100,h.scrollTop/max*100):0)+'%';
-  if(cur!==null&&!scrollTick){scrollTick=true;setTimeout(()=>{scrollPos[cur]=window.scrollY;saveState();scrollTick=false;},400);}
+  if(progressBar)progressBar.style.width=(max>0?Math.min(100,h.scrollTop/max*100):0)+'%';
+  if(cur!==null&&!scrollTick){scrollTick=true;setTimeout(()=>{scrollPos[cur]=window.scrollY;saveState();scrollTick=false;},1000);}
 },{passive:true});
 window.addEventListener('hashchange',()=>{const m=location.hash.match(/^#p=(\d+)/);if(m&&+m[1]!==cur)openPage(+m[1],true);});
 init();
